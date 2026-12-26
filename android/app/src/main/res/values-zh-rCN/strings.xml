@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="open_with_title">选择打开方式</string>
+    <string name="open_with_auto">自动识别（推荐）</string>
+    <string name="open_with_writer">Writer（文字文档）</string>
+    <string name="open_with_calc">Calc（电子表格）</string>
+    <string name="open_with_impress">Impress（演示文稿）</string>
+</resources>

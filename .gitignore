@@ -22,3 +22,8 @@ android/app/src/main/jniLibs/
 android/app/src/main/assets/share/config/
 android/app/src/main/assets/share/config.list
 android/app/src/main/assets/share/registry/
+android/app/src/main/assets/share/registry.list
+android/app/src/main/assets/program/resource/
+android/app/src/main/assets/program/resource.list
+android/app/src/main/assets/program/shell/
+android/app/src/main/assets/program/shell.list

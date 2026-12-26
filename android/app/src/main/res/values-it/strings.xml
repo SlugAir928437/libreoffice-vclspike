@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="open_with_title">Apri con</string>
+    <string name="open_with_auto">Rilevamento automatico (consigliato)</string>
+    <string name="open_with_writer">Writer (documento di testo)</string>
+    <string name="open_with_calc">Calc (foglio di calcolo)</string>
+    <string name="open_with_impress">Impress (presentazione)</string>
+</resources>

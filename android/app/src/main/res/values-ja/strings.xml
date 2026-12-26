@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="open_with_title">開き方</string>
+    <string name="open_with_auto">自動判別（推奨）</string>
+    <string name="open_with_writer">Writer（文書）</string>
+    <string name="open_with_calc">Calc（表計算）</string>
+    <string name="open_with_impress">Impress（プレゼンテーション）</string>
+</resources>

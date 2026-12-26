@@ -46,11 +46,16 @@ EOF
     ./autogen.sh
 fi
 
+# 确保多语言构建配置（WITH_LANG / gettext 工具）已同步，configure 后也要补一次
+I18N_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+python3 "$I18N_ROOT/setup_i18n_config.py" "$CORE" ${VCLSPIKE_LANGS:-zh-CN zh-TW ja ko de fr es pt-BR ru it}
+
 # 桌面 UI 需要的库：VCL/GTK4 插件、sfx/fwk 框架、UCB 文件 provider、静态组件表依赖
 TARGETS="
     Library_configmgr
     Library_utl
     Library_vcl
+    Library_svgio
     Library_sofficeapp
     Library_sfx
     Library_fwk
@@ -76,6 +81,34 @@ TARGETS="
     Library_localedata_euro
     Library_localedata_others
     StaticLibrary_zxing
+    StaticLibrary_md4c
+    Library_sw
+    Library_swd
+    Library_sw_writerfilter
+    Library_msword
+    Library_msfilter
+    Library_textconversiondlgs
+    Library_oox
+    Library_package2
+    Library_xstor
+    Library_animcore
+    Library_storagefd
+    Library_textfd
+    Library_filterconfig
+    Library_for
+    Library_forui
+    Library_canvastools
+    Library_cppcanvas
+    Library_icg
+    Library_xsec_xmlsec
+    Library_xmlsecurity
+    Library_sc
+    Library_scd
+    Library_scfilt
+    Library_scui
+    Library_sd
+    Library_sdd
+    Library_sdui
 "
 
 make -j"$PARALLELISM" cross-toolset

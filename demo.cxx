@@ -16,10 +16,15 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <string>
+#include <vector>
+#include <utility>
 
+#include <osl/process.h>
 #include <rtl/string.hxx>
 #include <rtl/bootstrap.hxx>
 
@@ -35,6 +40,7 @@
 #include <tools/link.hxx>
 
 #include <gtk/gtk.h>
+#include <gio/gio.h>
 #include <cairo.h>
 #include <cairo-ft.h>
 #include <fontconfig/fontconfig.h>
@@ -43,9 +49,18 @@
 #include <android/asset_manager_jni.h>
 
 #include <comphelper/processfactory.hxx>
+#include <comphelper/lok.hxx>
+#include <i18nlangtag/languagetag.hxx>
+#include <comphelper/configuration.hxx>
+#include <officecfg/Office/Common.hxx>
+#include <officecfg/Setup.hxx>
 #include <cppuhelper/bootstrap.hxx>
 #include <com/sun/star/uno/XComponentContext.hpp>
 #include <com/sun/star/lang/XMultiServiceFactory.hpp>
+#include <com/sun/star/frame/Desktop.hpp>
+#include <com/sun/star/frame/XDesktop2.hpp>
+#include <com/sun/star/frame/XComponentLoader.hpp>
+#include <com/sun/star/beans/PropertyValue.hpp>
 #include <typelib/typedescription.h>
 
 /* LibreOffice 桌面应用主体（desktop::Desktop::Main） */
@@ -68,8 +83,236 @@ std::string g_aServicesRdb;
 std::string g_aUnorcUrl;
 /* 应用私有 files 目录，用作 LibreOffice 用户配置根 */
 std::string g_aDataDir;
+/* 应用私有 cache 目录：把 Android content:// 文档暂存成真实文件用 */
+std::string g_aCacheDir;
+/* 启动时由 VIEW intent 带来的文档（file:// URL）；Desktop::Main 前转成命令行参数 */
+std::string g_aPendingDoc;
+/* 应用内“选择打开方式”选中的模块（writer / calc / impress，空=自动识别） */
+std::string g_aPendingOpenMode;
+/* ??? BCP47 UI ?????? LOK ???????? */
+std::string g_aUiLocale;
+/* 已经进入 Desktop::Main：此后再收到 open 信号就直接用 UNO 加载 */
+bool g_bDesktopActive = false;
 /* ToplevelActivity 完成登记并触发 GApplication::activate 后置真 */
 bool g_bActivityReady = false;
+
+
+/* ---- 多语言支持：从 Android 当前应用 Locale 推导 LibreOffice UI 语言 ---- */
+std::string normalizeUiLocale(std::string aTag)
+{
+    for (char& c : aTag)
+    {
+        if (c == '_')
+            c = '-';
+        c = char(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (aTag.rfind("zh", 0) == 0)
+    {
+        if (aTag.find("-tw") != std::string::npos || aTag.find("-hk") != std::string::npos
+            || aTag.find("-mo") != std::string::npos || aTag.find("hant") != std::string::npos)
+            return "zh-TW";
+        return "zh-CN";
+    }
+    if (aTag.rfind("en", 0) == 0)
+        return "en-US";
+    for (const char* pCode : { "ja", "ko", "de", "fr", "es", "it", "ru" })
+    {
+        const size_t nLen = strlen(pCode);
+        if (aTag == pCode || (aTag.rfind(pCode, 0) == 0 && aTag.size() > nLen && aTag[nLen] == '-'))
+            return pCode;
+    }
+    if (aTag == "pt" || aTag.rfind("pt-", 0) == 0)
+        return aTag == "pt-br" ? "pt-BR" : "pt";
+    if (!aTag.empty())
+        return aTag;
+    return "en-US";
+}
+
+std::string queryAndroidLocaleTag(JNIEnv* pEnv, jobject aApp)
+{
+    if (!pEnv)
+        return {};
+    if (pEnv->ExceptionCheck())
+        pEnv->ExceptionClear();
+
+    jobject aLocale = nullptr;
+    if (aApp)
+    {
+        jclass aContext = pEnv->FindClass("android/content/Context");
+        jmethodID aGetResources = aContext ? pEnv->GetMethodID(
+            aContext, "getResources", "()Landroid/content/res/Resources;") : nullptr;
+        jobject aResources = aGetResources ? pEnv->CallObjectMethod(aApp, aGetResources) : nullptr;
+        if (!pEnv->ExceptionCheck() && aResources)
+        {
+            jclass aResCls = pEnv->FindClass("android/content/res/Resources");
+            jmethodID aGetConfig = aResCls ? pEnv->GetMethodID(
+                aResCls, "getConfiguration", "()Landroid/content/res/Configuration;") : nullptr;
+            jobject aConfig = aGetConfig ? pEnv->CallObjectMethod(aResources, aGetConfig) : nullptr;
+            if (!pEnv->ExceptionCheck() && aConfig)
+            {
+                jclass aCfgCls = pEnv->FindClass("android/content/res/Configuration");
+                jmethodID aGetLocales = aCfgCls ? pEnv->GetMethodID(
+                    aCfgCls, "getLocales", "()Landroid/os/LocaleList;") : nullptr;
+                jobject aList = aGetLocales ? pEnv->CallObjectMethod(aConfig, aGetLocales) : nullptr;
+                if (!pEnv->ExceptionCheck() && aList)
+                {
+                    jclass aListCls = pEnv->FindClass("android/os/LocaleList");
+                    jmethodID aGet = aListCls ? pEnv->GetMethodID(aListCls, "get", "(I)Ljava/util/Locale;") : nullptr;
+                    if (aGet)
+                        aLocale = pEnv->CallObjectMethod(aList, aGet, 0);
+                    if (pEnv->ExceptionCheck())
+                    {
+                        pEnv->ExceptionClear();
+                        aLocale = nullptr;
+                    }
+                }
+            }
+        }
+        if (pEnv->ExceptionCheck())
+            pEnv->ExceptionClear();
+    }
+    if (!aLocale)
+    {
+        jclass aLocaleCls = pEnv->FindClass("java/util/Locale");
+        jmethodID aGetDefault = aLocaleCls ? pEnv->GetStaticMethodID(
+            aLocaleCls, "getDefault", "()Ljava/util/Locale;") : nullptr;
+        if (aGetDefault)
+            aLocale = pEnv->CallStaticObjectMethod(aLocaleCls, aGetDefault);
+        if (pEnv->ExceptionCheck())
+        {
+            pEnv->ExceptionClear();
+            aLocale = nullptr;
+        }
+    }
+    std::string aResult;
+    if (aLocale)
+    {
+        jclass aLocaleCls = pEnv->FindClass("java/util/Locale");
+        jmethodID aToTag = aLocaleCls ? pEnv->GetMethodID(
+            aLocaleCls, "toLanguageTag", "()Ljava/lang/String;") : nullptr;
+        jstring aJTag = aToTag ? reinterpret_cast<jstring>(pEnv->CallObjectMethod(aLocale, aToTag)) : nullptr;
+        if (!pEnv->ExceptionCheck() && aJTag)
+        {
+            const char* pUtf = pEnv->GetStringUTFChars(aJTag, nullptr);
+            if (pUtf)
+            {
+                aResult = pUtf;
+                pEnv->ReleaseStringUTFChars(aJTag, pUtf);
+            }
+        }
+        if (pEnv->ExceptionCheck())
+            pEnv->ExceptionClear();
+    }
+    return aResult;
+}
+
+void applyUiLocaleFromAndroid(JNIEnv* pEnv, jobject aApp)
+{
+    std::string aTag = queryAndroidLocaleTag(pEnv, aApp);
+    /* 调试/测试覆盖：adb shell setprop debug.vclspike.lang ja */
+    char aProp[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.vclspike.lang", aProp) > 0 && aProp[0])
+        aTag = aProp;
+
+    const std::string aLocale = normalizeUiLocale(aTag);
+    g_aUiLocale = aLocale;
+    std::string aPosix = aLocale;
+    for (char& c : aPosix)
+        if (c == '-')
+            c = '_';
+    aPosix += ".UTF-8";
+
+    /* LocaleBackend 优先读取 LC_ALL；清掉它，避免继承到 C locale。
+     * 只设置 LANG/LC_MESSAGES，避免影响 LC_NUMERIC 等文档格式行为。 */
+    unsetenv("LC_ALL");
+    setenv("LANG", aPosix.c_str(), 1);
+    setenv("LC_MESSAGES", aPosix.c_str(), 1);
+    LOG("ui locale: android=%s -> %s (LANG=%s)", aTag.c_str(), aLocale.c_str(), aPosix.c_str());
+}
+
+/* Android 设备的 fontconfig 配置不像桌面发行版那样把 sans-serif 映射到
+ * 明确的字体；默认语言为英文时 FcFontMatch("sans-serif") 可能落到扫描到的
+ * 首个字体（小米设备上是 MiClock Tibetan Thin，空格宽度为 0，界面文字挤在一起）。
+ * 在 VCL/GTK 初始化字体前注入强绑定规则，把常见无衬线 UI 字体名映射到系统
+ * 自带的 MiSans VF（含完整拉丁与中日韩字形）。 */
+void configureAndroidFontConfig()
+{
+    static const char aFontconfigRules[] =
+        "  <dir>/system/fonts</dir>\n"
+        "  <dir>/product/fonts</dir>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>sans-serif</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>sans</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>system-ui</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>Liberation Sans</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>SansSerif</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>Arial</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>Helvetica</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>Roboto</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>Noto Sans</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>Droid Sans</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>DejaVu Sans</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>Segoe UI</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n"
+        "  <match target=\"pattern\">\n"
+        "    <test qual=\"any\" name=\"family\"><string>Cantarell</string></test>\n"
+        "    <edit name=\"family\" mode=\"assign_replace\" binding=\"strong\"><string>MiSans VF</string></edit>\n"
+        "  </match>\n";
+    std::string aCachePath = g_aCacheDir.empty() ? std::string("/tmp") : g_aCacheDir;
+    aCachePath += "/fontconfig";
+    mkdir(aCachePath.c_str(), 0700);
+    std::string aXml = "<?xml version=\"1.0\"?>\n"
+        "<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n"
+        "<fontconfig>\n"
+        "  <cachedir>" + aCachePath + "</cachedir>\n";
+    aXml += aFontconfigRules;
+    aXml += "</fontconfig>\n";
+    FcConfig* pConfig = FcConfigCreate();
+    FcBool bOk = pConfig
+        ? FcConfigParseAndLoadFromMemory(pConfig, reinterpret_cast<const FcChar8*>(aXml.c_str()), FcTrue)
+        : FcFalse;
+    if (pConfig)
+    {
+        if (bOk)
+            bOk = FcConfigSetCurrent(pConfig);
+        FcConfigDestroy(pConfig);
+    }
+    LOG("fontconfig defaults injected: %d", int(bOk));
+}
 
 std::string extractAsset(JNIEnv* pEnv, jobject aAssets, const char* pName, const std::string& rDest)
 {
@@ -264,6 +507,29 @@ bool initUno()
     }
 }
 
+/* 首次打开文档时 LO 会依次弹 What's New / Welcome 对话框和 Tip of the Day。
+ * GTK4 后端下 WelcomeDialog 的 tabcontrol 没建出来，SfxTabDialogController
+ * 在 m_xTabCtrl->get_n_pages() 处空指针崩溃；Android 版不需要这些首次运行提示，
+ * 直接在用户配置里关闭。 */
+void disableFirstRunPrompts()
+{
+    try
+    {
+        std::shared_ptr<comphelper::ConfigurationChanges> xChanges(
+            comphelper::ConfigurationChanges::create());
+        officecfg::Setup::Product::WhatsNew::set(false, xChanges);
+        officecfg::Setup::Product::WhatsNewDialog::set(false, xChanges);
+        officecfg::Office::Common::Misc::ShowTipOfTheDay::set(false, xChanges);
+        xChanges->commit();
+        LOG("disabled first-run WhatsNew/Welcome/TipOfTheDay prompts");
+    }
+    catch (const css::uno::Exception& rEx)
+    {
+        LOG("disableFirstRunPrompts failed: %s",
+            OUStringToOString(rEx.Message, RTL_TEXTENCODING_UTF8).getStr());
+    }
+}
+
 void initLOAndroid()
 {
     /* 本库是被 GTK 的 Android runtime 用 g_module_open() 加载的，不会走 JNI_OnLoad，
@@ -298,6 +564,10 @@ void initLOAndroid()
         return;
     }
 
+    /* 必须在 libreofficekit_initialize / Desktop::prepareLocale() 之前设置：
+     * LibreOffice 的 LocaleBackend 从 LANG/LC_MESSAGES 获取系统 UI 语言。 */
+    applyUiLocaleFromAndroid(pEnv, aApp);
+
     jclass aContext = pEnv->FindClass("android/content/Context");
     jmethodID aGetFilesDir = pEnv->GetMethodID(aContext, "getFilesDir", "()Ljava/io/File;");
     jmethodID aGetCacheDir = pEnv->GetMethodID(aContext, "getCacheDir", "()Ljava/io/File;");
@@ -326,6 +596,9 @@ void initLOAndroid()
         if (pCache)
         {
             std::string aCache(pCache);
+            g_aCacheDir = aCache;
+            configureAndroidFontConfig();
+            setenv("VCLSPIKE_CACHE_DIR", aCache.c_str(), 1);
             std::string aDump = aCache + "/vcl_paint.png";
             setenv("VCLSPIKE_DUMP", aDump.c_str(), 1);
             LOG("dump path %s", aDump.c_str());
@@ -361,16 +634,26 @@ void initLOAndroid()
                 ::mkdir(aShare.c_str(), 0755);
                 ::mkdir(aReg.c_str(), 0755);
                 ::mkdir(aRes.c_str(), 0755);
-                extractAsset(pEnv, aAssets, "share/registry/main.xcd", aReg + "/main.xcd");
-                extractAsset(pEnv, aAssets, "share/registry/res/registry_en-US.xcd",
-                             aRes + "/registry_en-US.xcd");
-
-                /* VCL/weld 的 .ui 布局（StartCenter、对话框等） */
+                /* VCL/weld 的 .ui 布局与按模块拆分的 registry/*.xcd：按清单逐个解压 */
                 AAssetManager* pMgr = AAssetManager_fromJava(pEnv, aAssets);
                 if (pMgr)
                 {
+                    const int nReg = extractFromList(pMgr, "share/registry.list", aCache);
+                    LOG("extract share/registry -> %d files", nReg);
+                    if (access((aReg + "/main.xcd").c_str(), F_OK) != 0)
+                        extractAsset(pEnv, aAssets, "share/registry/main.xcd", aReg + "/main.xcd");
+                    if (access((aRes + "/registry_en-US.xcd").c_str(), F_OK) != 0)
+                        extractAsset(pEnv, aAssets, "share/registry/res/registry_en-US.xcd",
+                                     aRes + "/registry_en-US.xcd");
                     const int nUi = extractFromList(pMgr, "share/config.list", aCache);
                     LOG("extract share/config -> %d files", nUi);
+                    const int nShell = extractFromList(pMgr, "program/shell.list", aCache);
+                    LOG("extract program/shell -> %d files", nShell);
+                    /* gettext 消息目录：ResMgr 在 Android 上查找
+                     * lo_get_app_data_dir()/program/resource/<locale>/LC_MESSAGES/<domain>.mo，
+                     * 即应用私有 files 目录，而不是 cache 目录。 */
+                    const int nRes = extractFromList(pMgr, "program/resource.list", g_aDataDir);
+                    LOG("extract program/resource -> %d files", nRes);
                 }
             }
             pEnv->ReleaseStringUTFChars(aCacheDirPath, pCache);
@@ -378,6 +661,13 @@ void initLOAndroid()
 
         jboolean bOk = libreofficekit_initialize(pEnv, aDataDir, aCacheDirPath, aApkPath, aAssets);
         LOG("libreofficekit_initialize -> %d", int(bOk));
+        if (bOk && !g_aUiLocale.empty())
+        {
+            LanguageTag aUiTag(OUString::fromUtf8(g_aUiLocale));
+            comphelper::LibreOfficeKit::setLanguageTag(aUiTag);
+            comphelper::LibreOfficeKit::setLocale(aUiTag);
+            LOG("lok locale set: %s", g_aUiLocale.c_str());
+        }
     }
     else
     {
@@ -516,6 +806,232 @@ void onActivate(GtkApplication* /*pApp*/, gpointer /*pData*/)
         return G_SOURCE_CONTINUE;
     }, nullptr);
 }
+
+/* 把 Android 文件选择器 / VIEW intent 送来的 GFile 变成 LibreOffice 能读的本地文件。
+ * content:// URI 由 GTK 的 GdkAndroidContentFile 支持 GIO 读取，这里拷到应用 cache
+ * 的 open/ 目录，返回 file:// URL；普通本地文件直接返回原 URI。 */
+std::string stageDocumentFile(GFile* pFile)
+{
+    if (!pFile)
+        return {};
+    char* pUri = g_file_get_uri(pFile);
+    if (!pUri)
+        return {};
+    std::string aResult;
+    if (g_str_has_prefix(pUri, "file://"))
+    {
+        aResult = pUri;
+        LOG("stage: local file %s", pUri);
+        g_free(pUri);
+        return aResult;
+    }
+
+    LOG("stage: importing %s", pUri);
+    GError* pError = nullptr;
+    std::string aName = "document";
+    GFileInfo* pInfo = g_file_query_info(pFile, G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME,
+                                         G_FILE_QUERY_INFO_NONE, nullptr, &pError);
+    if (pInfo)
+    {
+        if (const char* pDisplayName = g_file_info_get_display_name(pInfo))
+            aName = pDisplayName;
+        g_object_unref(pInfo);
+    }
+    else if (pError)
+    {
+        LOG("stage: query_info failed: %s", pError->message);
+        g_clear_error(&pError);
+    }
+    for (char& c : aName)
+        if (c == '/' || c == '\\')
+            c = '_';
+
+    std::string aDir = g_aCacheDir.empty() ? std::string("/tmp") : g_aCacheDir;
+    aDir += "/open";
+    g_mkdir_with_parents(aDir.c_str(), 0700);
+    static int nSeq = 0;
+    std::string aPath = aDir + "/" + std::to_string(++nSeq) + "-" + aName;
+
+    GFile* pDest = g_file_new_for_path(aPath.c_str());
+    GFileInputStream* pInput = g_file_read(pFile, nullptr, &pError);
+    GFileOutputStream* pOutput = nullptr;
+    if (pInput)
+        pOutput = g_file_replace(pDest, nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, &pError);
+    gssize nCopied = -1;
+    if (pOutput)
+    {
+        nCopied = g_output_stream_splice(
+                                         G_OUTPUT_STREAM(pOutput), G_INPUT_STREAM(pInput),
+                                         static_cast<GOutputStreamSpliceFlags>(
+                                             G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE
+                                             | G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET),
+                                         nullptr, &pError);
+    }
+    else if (pInput)
+    {
+        g_object_unref(pInput);
+    }
+    if (pError)
+    {
+        LOG("stage: copy failed: %s", pError->message);
+        g_clear_error(&pError);
+    }
+    if (pOutput)
+        g_object_unref(pOutput);
+    g_object_unref(pDest);
+
+    if (nCopied >= 0)
+    {
+        char* pOutUri = g_filename_to_uri(aPath.c_str(), nullptr, nullptr);
+        if (pOutUri)
+        {
+            aResult = pOutUri;
+            g_free(pOutUri);
+            LOG("stage: %s -> %s (%lld bytes)", pUri, aPath.c_str(), (long long)nCopied);
+        }
+    }
+    g_free(pUri);
+    return aResult;
+}
+
+std::string parseOpenWithMode(const gchar* pHint)
+{
+    if (!pHint)
+        return {};
+    const char* p = std::strstr(pHint, "openwith=");
+    if (!p)
+        return {};
+    p += std::strlen("openwith=");
+    const char* pEnd = std::strchr(p, '|');
+    std::string aMode(p, pEnd ? static_cast<size_t>(pEnd - p) : std::strlen(p));
+    for (char& c : aMode)
+        c = static_cast<char>(g_ascii_tolower(c));
+    if (aMode == "writer" || aMode == "calc" || aMode == "impress")
+        return aMode;
+    return {};
+}
+
+void openDocumentInRunningDesktop(const std::string& rUrl, const std::string& rMode = {})
+{
+    try
+    {
+        css::uno::Reference<css::frame::XDesktop2> xDesktop = css::frame::Desktop::create(
+            comphelper::getProcessComponentContext());
+        css::uno::Reference<css::frame::XComponentLoader> xLoader(xDesktop, css::uno::UNO_QUERY);
+        if (!xLoader.is())
+        {
+            LOG("running desktop has no XComponentLoader");
+            return;
+        }
+
+        auto endsWithIgnoreCase = [&](const char* pSuffix) {
+            const size_t nSuffix = std::strlen(pSuffix);
+            if (rUrl.size() < nSuffix)
+                return false;
+            return g_ascii_strcasecmp(rUrl.c_str() + rUrl.size() - nSuffix, pSuffix) == 0;
+        };
+
+        auto pickWriterFilter = [&]() -> const char* {
+            if (endsWithIgnoreCase(".docx")) return "MS Word 2007 XML";
+            if (endsWithIgnoreCase(".doc")) return "MS Word 97";
+            if (endsWithIgnoreCase(".odt")) return "writer8";
+            return "writer8";
+        };
+        auto pickCalcFilter = [&]() -> const char* {
+            if (endsWithIgnoreCase(".xlsx")) return "Calc MS Excel 2007 XML";
+            if (endsWithIgnoreCase(".xls")) return "MS Excel 97";
+            if (endsWithIgnoreCase(".ods")) return "calc8";
+            return "calc8";
+        };
+        auto pickImpressFilter = [&]() -> const char* {
+            if (endsWithIgnoreCase(".pptx")) return "Impress MS PowerPoint 2007 XML";
+            if (endsWithIgnoreCase(".ppsx")) return "Impress MS PowerPoint 2007 XML AutoPlay";
+            if (endsWithIgnoreCase(".potx")) return "Impress MS PowerPoint 2007 XML Template";
+            if (endsWithIgnoreCase(".ppt")) return "MS PowerPoint 97";
+            if (endsWithIgnoreCase(".odp")) return "impress8";
+            return "impress8";
+        };
+        auto pickAutoFilter = [&]() -> const char* {
+            if (endsWithIgnoreCase(".pptx")) return "Impress MS PowerPoint 2007 XML";
+            if (endsWithIgnoreCase(".ppsx")) return "Impress MS PowerPoint 2007 XML AutoPlay";
+            if (endsWithIgnoreCase(".potx")) return "Impress MS PowerPoint 2007 XML Template";
+            if (endsWithIgnoreCase(".ppt")) return "MS PowerPoint 97";
+            if (endsWithIgnoreCase(".odp")) return "impress8";
+            if (endsWithIgnoreCase(".docx")) return "MS Word 2007 XML";
+            if (endsWithIgnoreCase(".doc")) return "MS Word 97";
+            if (endsWithIgnoreCase(".odt")) return "writer8";
+            if (endsWithIgnoreCase(".xlsx")) return "Calc MS Excel 2007 XML";
+            if (endsWithIgnoreCase(".xls")) return "MS Excel 97";
+            if (endsWithIgnoreCase(".ods")) return "calc8";
+            return nullptr;
+        };
+
+        const char* pFilterName = nullptr;
+        if (rMode == "writer")
+            pFilterName = pickWriterFilter();
+        else if (rMode == "calc")
+            pFilterName = pickCalcFilter();
+        else if (rMode == "impress")
+            pFilterName = pickImpressFilter();
+        else
+            pFilterName = pickAutoFilter();
+
+        css::uno::Sequence<css::beans::PropertyValue> aLoadArgs;
+        if (pFilterName)
+        {
+            css::beans::PropertyValue aFilterArg;
+            aFilterArg.Name = "FilterName";
+            aFilterArg.Value <<= OUString::fromUtf8(pFilterName);
+            aLoadArgs = css::uno::Sequence<css::beans::PropertyValue>(&aFilterArg, 1);
+            LOG("loading into running desktop: %s (mode=%s filter=%s)",
+                rUrl.c_str(), rMode.empty() ? "auto" : rMode.c_str(), pFilterName);
+        }
+        else
+            LOG("loading into running desktop: %s (no explicit filter)", rUrl.c_str());
+
+        auto xLoaded = xLoader->loadComponentFromURL(
+            OUString::fromUtf8(rUrl.c_str()), u"_blank"_ustr, 0, aLoadArgs);
+        LOG("document open result: %s", xLoaded.is() ? "ok" : "NULL");
+    }
+    catch (const css::uno::Exception& rEx)
+    {
+        LOG("loadComponentFromURL failed: %s",
+            OUStringToOString(rEx.Message, RTL_TEXTENCODING_UTF8).getStr());
+    }
+}
+
+/* GtkApplication::open：ToplevelActivity 收到 VIEW intent（或文件管理器“打开方式”）时触发 */
+void onOpen(GApplication* /*pApp*/, GFile** ppFiles, gint nFiles, const gchar* pHint,
+            gpointer /*pData*/)
+{
+    g_bActivityReady = true;
+    const std::string aMode = parseOpenWithMode(pHint);
+    LOG("open signal: %d file(s), mode=%s", int(nFiles), aMode.empty() ? "auto" : aMode.c_str());
+    if (g_bDesktopActive)
+    {
+        for (gint i = 0; i < nFiles; ++i)
+        {
+            const std::string aUrl = stageDocumentFile(ppFiles[i]);
+            if (!aUrl.empty())
+                openDocumentInRunningDesktop(aUrl, aMode);
+        }
+        return;
+    }
+    if (g_aPendingDoc.empty())
+    {
+        for (gint i = 0; i < nFiles; ++i)
+        {
+            const std::string aUrl = stageDocumentFile(ppFiles[i]);
+            if (!aUrl.empty())
+            {
+                g_aPendingDoc = aUrl;
+                g_aPendingOpenMode = aMode;
+                break;
+            }
+        }
+    }
+}
+
 }
 
 /* 独立的 cairo+freetype 自检：不经过 VCL，直接在一张 image surface 上画字，
@@ -653,12 +1169,15 @@ extern "C" int main(int /*argc*/, char** /*argv*/)
      * 之前的"无 UNO 降级"分支已经撤掉，这里必须先 bootstrap */
     if (!initUno())
         LOG("initUno() failed (continuing)");
+    else
+        disableFirstRunPrompts();
 
-    /* scene=desktop：不再显示 demo 窗口，直接进入 LibreOffice 桌面应用入口 */
+    /* 默认进入 LibreOffice 桌面应用入口（StartCenter / 打开文档）。
+     * 只有显式设置 debug.vclspike.scene=demo 时才显示早期 demo 窗口。 */
     {
         char aScene[PROP_VALUE_MAX] = {};
         __system_property_get("debug.vclspike.scene", aScene);
-        if (strcmp(aScene, "desktop") == 0)
+        if (strcmp(aScene, "demo") != 0)
         {
             LOG("desktop mode: constructing Desktop");
             desktop::Desktop* pDesktop = new desktop::Desktop();
@@ -714,9 +1233,12 @@ extern "C" int main(int /*argc*/, char** /*argv*/)
                 },
                 nullptr);
 
-            /* GtkSalFrame 需要已注册的 GApplication 才能建 GTK 窗口 */
-            GtkApplication* pLoApp
-                = gtk_application_new("org.gtk.vclspike.lo", G_APPLICATION_FLAGS_NONE);
+            /* GtkSalFrame 需要已注册的 GApplication 才能建 GTK 窗口。
+             * HANDLES_OPEN：ToplevelActivity 收到 VIEW intent 时会走 GdkContext.open ->
+             * g_application_open -> "open" 信号，把文档交给 LibreOffice 打开。 */
+            GtkApplication* pLoApp = gtk_application_new(
+                "org.gtk.vclspike.lo", G_APPLICATION_HANDLES_OPEN);
+            g_signal_connect(pLoApp, "open", G_CALLBACK(onOpen), nullptr);
             GError* pLoError = nullptr;
             if (!g_application_register(G_APPLICATION(pLoApp), nullptr, &pLoError))
             {
@@ -755,7 +1277,34 @@ extern "C" int main(int /*argc*/, char** /*argv*/)
             LOG("desktop mode: main context pumped (%d dispatches), activity ready=%d",
                 nDispatches, g_bActivityReady ? 1 : 0);
 
+            /* VIEW intent 带来的文档：Desktop 的 CommandLineArgs 在 Desktop 构造/InitVCL
+             * 期间就已解析完，进入 Main 后再改 osl 命令行不会再生效。等 Desktop::Main
+             * 的事件循环跑起来后，用正在运行的 Desktop 服务 loadComponentFromURL 打开。 */
+            if (!g_aPendingDoc.empty())
+            {
+                const std::string aPending = g_aPendingDoc;
+                const std::string aPendingMode = g_aPendingOpenMode;
+                g_aPendingDoc.clear();
+                g_aPendingOpenMode.clear();
+                LOG("desktop mode: scheduling document open = %s (mode=%s)", aPending.c_str(),
+                    aPendingMode.empty() ? "auto" : aPendingMode.c_str());
+                using PendingOpen = std::pair<std::string, std::string>;
+                g_timeout_add(
+                    600,
+                    +[](gpointer pData) -> gboolean {
+                        PendingOpen* pPending = static_cast<PendingOpen*>(pData);
+                        const std::string aUrl = pPending->first;
+                        const std::string aMode = pPending->second;
+                        delete pPending;
+                        LOG("desktop mode: deferred open firing");
+                        openDocumentInRunningDesktop(aUrl, aMode);
+                        return G_SOURCE_REMOVE;
+                    },
+                    new PendingOpen(aPending, aPendingMode));
+            }
+
             LOG("desktop mode: entering Desktop::Main()");
+            g_bDesktopActive = true;
             int nRet = 0;
             try
             {
@@ -766,6 +1315,7 @@ extern "C" int main(int /*argc*/, char** /*argv*/)
                 LOG("Desktop::Main threw: %s",
                     OUStringToOString(rEx.Message, RTL_TEXTENCODING_UTF8).getStr());
             }
+            g_bDesktopActive = false;
             LOG("desktop mode: Desktop::Main returned %d", nRet);
 
             g_object_unref(pLoApp);

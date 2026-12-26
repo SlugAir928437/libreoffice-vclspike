@@ -22,6 +22,7 @@ package org.gtk.android;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -49,6 +50,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.window.OnBackInvokedCallback;
+
+import org.gtk.vclspike.R;
 
 
 import java.util.Arrays;
@@ -428,6 +431,58 @@ public class ToplevelActivity extends Activity {
 
 	private OnBackInvokedCallback defaultBack;
 
+	private AlertDialog openWithDialog;
+
+	private static final String EXTRA_OPEN_WITH = "openwith";
+	private static final String[] OPEN_WITH_MODES = {"auto", "writer", "calc", "impress"};
+
+	private static String actionHint(Intent intent) {
+		String hint = "";
+		if (intent != null && intent.getAction() != null) {
+			String[] action = intent.getAction().split("\\.");
+			hint = action[action.length - 1].toLowerCase();
+		}
+		return hint;
+	}
+
+	private void showOpenWithDialog(Uri data, Intent intent) {
+		if (openWithDialog != null && openWithDialog.isShowing())
+			openWithDialog.dismiss();
+		// 先把当前 Activity 登记给 GDK，避免等待用户选择期间 GTK 侧建窗时误用 RuntimeApplication
+		GlibContext.runOnMain(() ->
+			GdkContext._set_latest_activity(ToplevelActivity.this));
+		final String baseHint = actionHint(intent);
+		final String[] labels = {
+			getString(R.string.open_with_auto),
+			getString(R.string.open_with_writer),
+			getString(R.string.open_with_calc),
+			getString(R.string.open_with_impress)
+		};
+		openWithDialog = new AlertDialog.Builder(this)
+			.setTitle(R.string.open_with_title)
+			.setItems(labels, (dialog, which) -> {
+				String mode = OPEN_WITH_MODES[which];
+				String hint = baseHint.isEmpty()
+					? "openwith=" + mode
+					: baseHint + "|openwith=" + mode;
+				GlibContext.runOnMain(() -> {
+					GdkContext._set_latest_activity(ToplevelActivity.this);
+					GdkContext.open(data, hint);
+				});
+			})
+			.setNegativeButton(android.R.string.cancel, (dialog, which) ->
+				GlibContext.runOnMain(() -> {
+					GdkContext._set_latest_activity(ToplevelActivity.this);
+					GdkContext.activate();
+				}))
+			.setOnCancelListener(dialog ->
+				GlibContext.runOnMain(() -> {
+					GdkContext._set_latest_activity(ToplevelActivity.this);
+					GdkContext.activate();
+				}))
+			.show();
+	}
+
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
 		this.fullscreenState = false;
@@ -453,11 +508,35 @@ public class ToplevelActivity extends Activity {
 			savedInstanceState != null ? savedInstanceState.getLong(toplevelIdentifierKey, 0) : 0L,
 			getIntent().getLongExtra(toplevelIdentifierKey, 0),
 		};
+		final Intent startIntent = getIntent();
+		final boolean startHasData = startIntent != null && startIntent.getData() != null;
+		if (startHasData) {
+			// 先立即弹应用内“打开方式”选择框，不阻塞 UI 线程等待 GTK 初始化；
+			// 用户选择后再把“登记 activity + open”投递到 GTK 主线程。
+			String forced = startIntent.getStringExtra(EXTRA_OPEN_WITH);
+			if ("auto".equals(forced) || "writer".equals(forced)
+					|| "calc".equals(forced) || "impress".equals(forced)) {
+				final String hint = actionHint(startIntent).isEmpty()
+					? "openwith=" + forced
+					: actionHint(startIntent) + "|openwith=" + forced;
+				final Uri data = startIntent.getData();
+				GlibContext.runOnMain(() -> {
+					GdkContext._set_latest_activity(ToplevelActivity.this);
+					GdkContext.open(data, hint);
+				});
+			} else {
+				showOpenWithDialog(startIntent.getData(), startIntent);
+			}
+			return;
+		}
+
 		GlibContext.blockForMain(() -> {
+			boolean spawnedForToplevel = false;
 			for (long identifier : possibleIdentifiers) {
 				if (identifier == 0)
 					continue;
 
+				spawnedForToplevel = true;
 				try {
 					bindNative(identifier);
 					return;
@@ -466,19 +545,17 @@ public class ToplevelActivity extends Activity {
 				}
 			}
 
-			GdkContext._set_latest_activity(this);
-
-			Intent intent = getIntent();
-			if (intent.getData() != null) {
-				String hint = "";
-				if (intent.getAction() != null) {
-					String[] action = intent.getAction().split("\\.");
-					hint = action[action.length - 1].toLowerCase();
-				}
-				GdkContext.open(intent.getData(), hint);
-			} else {
-				GdkContext.activate();
+			/* This Activity was started to host a specific GTK toplevel that
+			 * has already been hidden/destroyed. Finish instead of falling
+			 * back to activate(), which would leave a blank Activity on top
+			 * of the real document window. */
+			if (spawnedForToplevel) {
+				runOnUiThread(this::finish);
+				return;
 			}
+
+			GdkContext._set_latest_activity(this);
+			GdkContext.activate();
 
 			if (nativeIdentifier == 0)
 				Logger.getLogger("Toplevel").log(Level.SEVERE, "Call to activate did not spawn a new window");
@@ -570,6 +647,14 @@ public class ToplevelActivity extends Activity {
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
 		GlibContext.runOnMain(() -> notifyActivityResult(requestCode, resultCode, data));
+	}
+
+	@Override
+	protected void onNewIntent(Intent intent) {
+		super.onNewIntent(intent);
+		setIntent(intent);
+		if (intent != null && intent.getData() != null)
+			showOpenWithDialog(intent.getData(), intent);
 	}
 
 	public void postWindowConfiguration(int color, boolean fullscreen) {

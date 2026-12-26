@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VCL GTK4</string>
+    <string name="open_with_title">Open with</string>
+    <string name="open_with_auto">Auto-detect (recommended)</string>
+    <string name="open_with_writer">Writer (text document)</string>
+    <string name="open_with_calc">Calc (spreadsheet)</string>
+    <string name="open_with_impress">Impress (presentation)</string>
+</resources>

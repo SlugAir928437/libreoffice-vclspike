@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="open_with_title">Открыть с помощью</string>
+    <string name="open_with_auto">Автоопределение (рекомендуется)</string>
+    <string name="open_with_writer">Writer (текстовый документ)</string>
+    <string name="open_with_calc">Calc (электронная таблица)</string>
+    <string name="open_with_impress">Impress (презентация)</string>
+</resources>

@@ -29,17 +29,38 @@ def main(path, langs):
         return 1
     start = data.end()
 
-    if 'oor:name="InstalledLocales"' in text[start:]:
-        print('InstalledLocales 已存在，跳过')
-        return 0
+    snippet = SET_SNIPPET % ''.join(ITEM_SNIPPET % lang for lang in langs)
+    # 找到 data 段中的 <node oor:name="InstalledLocales">，按 node 嵌套深度找到完整块
+    m = re.search(r'<node\s+oor:name="InstalledLocales"', text[start:])
+    if m:
+        open_at = start + m.start()
+        token_re = re.compile(r'<node\b[^>]*?(/?)>|</node>')
+        depth = 0
+        end_at = -1
+        for t in token_re.finditer(text, open_at):
+            if t.group(0) == '</node>':
+                depth -= 1
+                if depth == 0:
+                    end_at = t.end()
+                    break
+            elif t.group(1) == '/':
+                if depth == 0:
+                    end_at = t.end()
+                    break
+            else:
+                depth += 1
+        if end_at > 0:
+            text = text[:open_at] + snippet + text[end_at:]
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+            print('InstalledLocales 更新：%s' % ','.join(langs))
+            return 0
 
     office = re.search(r'<node oor:name="Office">', text[start:])
     if not office:
         print('Setup/Office 未找到', file=sys.stderr)
         return 1
     insert_at = start + office.end()
-
-    snippet = SET_SNIPPET % ''.join(ITEM_SNIPPET % lang for lang in langs)
     text = text[:insert_at] + snippet + text[insert_at:]
     with open(path, 'w', encoding='utf-8') as f:
         f.write(text)

@@ -249,7 +249,15 @@ adb shell am start -n org.gtk.vclspike/org.gtk.android.ToplevelActivity
 adb logcat -s "VclSpike:*" "GTK Runtime:*"
 ```
 
-- 场景开关：`adb shell setprop debug.vclspike.scene desktop` 进桌面模式，否则跑早期 demo 窗口。
+- 场景开关：默认进入 LibreOffice 桌面模式（StartCenter / 打开文档）；设置 `adb shell setprop debug.vclspike.scene demo` 才回退早期 demo 窗口。
+- 打开文档：StartCenter 的 Open File 走系统文档选择器（GTK `GtkFileChooserNative`），选中的
+  `content://` 文档会先由 GIO 拷到 `cache/open/` 再交给 Writer/Calc/Impress；也支持文件管理器“打开方式”/VIEW intent：
+  `adb shell am start -a android.intent.action.VIEW -t application/vnd.openxmlformats-officedocument.wordprocessingml.document -d content://...`。
+  已编入 Writer（ODT/DOCX/DOC/RTF/TXT）、Calc（ODS/XLSX/XLS/CSV）、Impress/Draw（ODP/ODG/PPTX/PPT）。
+- 多窗口：GTK Android 后端是“一个 GdkToplevel 对应一个 ToplevelActivity”，`ToplevelActivity` 必须保持默认
+  `launchMode="standard"`（不要设 `singleTask`），否则从 StartCenter 新开的 Writer/Calc/Impress 窗口会被路由成
+  原 Activity 的 `onNewIntent`，新窗口永远拿不到 Activity、界面看起来“没反应”；已隐藏/销毁窗口的迟到绑定会直接
+  `finish()`，避免留下空白 Activity。
 - `assets/share/glib-2.0/schemas/gschemas.compiled` 必须存在：GTK 控件 realize 时读 GSettings，
   缺了会 `No GSettings schemas are installed on the system` 直接 abort。
   改了 assets 后要 `adb shell pm clear org.gtk.vclspike`（`SystemFilesystem` 只在指纹变化时重铺）。
@@ -260,7 +268,8 @@ adb logcat -s "VclSpike:*" "GTK Runtime:*"
 
 | 位置 | 作用 |
 | --- | --- |
-| `vclspike/demo.cxx` | 宿主 `main()`：`libreofficekit_set_javavm`（sal 线程要用）、解压 rdb/xcd/ui 到 cache、写 `unorc`+`etc/bootstraprc`、`UNO_TYPES`/`UNO_SERVICES`、`defaultBootstrap_InitialComponentContext`、进 `Desktop::Main()` 前**先泵 GTK 主循环**直到 Activity 注册并触发 `activate` |
+| `vcl/unx/gtk3/fpicker/SalGtkFilePicker.cxx` | ANDROID 下 `execute()` 改用 `GtkFileChooserNative`（系统文档选择器），并把返回的 `content://` GFile 用 GIO 拷进 `VCLSPIKE_CACHE_DIR/open/` 后以 `file://` URL 返回给 LO |
+| `vclspike/demo.cxx` | 宿主 `main()`：`libreofficekit_set_javavm`（sal 线程要用）、解压 rdb/xcd/ui 到 cache、写 `unorc`+`etc/bootstraprc`、`UNO_TYPES`/`UNO_SERVICES`、`defaultBootstrap_InitialComponentContext`、进 `Desktop::Main()` 前**先泵 GTK 主循环**直到 Activity 注册并触发 `activate`；`G_APPLICATION_HANDLES_OPEN` 时把 VIEW intent 文档暂存后塞进 `osl_setCommandArgs`（运行中则用 UNO `loadComponentFromURL`） |
 | `cppuhelper/source/paths.cxx` | `getUnoIniUri()` 的 ANDROID 分支支持 `LIBO_UNO_INI` 覆盖写死的 `file:///assets/program/unorc` |
 | `desktop/source/app/appinit.cxx` | `InitApplicationServiceManager()` 用 `LIBO_UNO_INI`；`configureUcb()` 包 try/catch 打 logcat |
 | `desktop/source/app/app.cxx` | `LOS_LOG` 打点（Main/userinstall/Desktop::create 等），`HandleBootstrapErrors` 打错误码 |

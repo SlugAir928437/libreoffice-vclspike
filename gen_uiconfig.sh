@@ -47,4 +47,17 @@ for mod in $MULTI; do
     done
 done
 
+# 非 .ui 的运行时配置（如 simpress/layoutlist.xml、styles.xml 等）也必须跟随安装布局；
+# 缺少 simpress/layoutlist.xml 时 SdDrawDocument 构造会抛 IOException，导致 pptx/odp 打不开。
+if [ -d "$CORE/instdir/share/config/soffice.cfg" ]; then
+    for d in "$CORE/instdir/share/config/soffice.cfg"/*; do
+        [ -d "$d" ] || continue
+        name="$(basename "$d")"
+        if find "$d" -maxdepth 1 -type f | grep -q .; then
+            mkdir -p "$OUT/$name"
+            find "$d" -maxdepth 1 -type f -exec cp {} "$OUT/$name/" \;
+        fi
+    done
+fi
+
 echo "uiconfig: $(find "$OUT" -type f | wc -l) 个文件，$(du -sh "$OUT" | cut -f1)"
