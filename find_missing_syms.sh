@@ -2,15 +2,17 @@
 # 计算 libvclspike.so 中在设备上无法解析的未定义符号（排除 pixiewood GTK 库与 NDK 系统库提供的符号）
 # 用法: ARCH=arm64-v8a|x86_64 bash find_missing_syms.sh
 ARCH=${ARCH:-arm64-v8a}
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+G=${G:-/home/huang/gtk/.pixiewood/root}
+NDKBIN=${NDKBIN:-/home/huang/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin}
 case "$ARCH" in
     arm64-v8a) SYSARCH=aarch64-linux-android ;;
     x86_64)    SYSARCH=x86_64-linux-android ;;
     *) echo "unsupported ARCH=$ARCH"; exit 1 ;;
 esac
-NDKBIN=/home/huang/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin
 READELF=$NDKBIN/llvm-readelf
-SO=/home/huang/vclspike/build-$ARCH/libvclspike.so
-GTKLIB=/home/huang/gtk/.pixiewood/root/lib/$ARCH
+SO=$ROOT/build-$ARCH/libvclspike.so
+GTKLIB=$G/lib/$ARCH
 SYSROOT=$NDKBIN/../sysroot/usr/lib/$SYSARCH/30
 OUT=/tmp/missing-$ARCH.txt
 

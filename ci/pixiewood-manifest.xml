@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<app xmlns="https://sp1rit.arpa/pixiewood/">
+        <metainfo vercalc="count"></metainfo>
+        <style>
+                <theme name="gtk"/>
+        </style>
+        <dependencies>
+                <glib>
+                        <patch>hack</patch>
+                </glib>
+                <fontconfig/>
+                <harfbuzz/>
+        </dependencies>
+        <build target="gtk">
+                <configure-options>
+                        <option>-Dandroid-backend=true</option>
+                        <option>-Dmedia-gstreamer=disabled</option>
+                        <option>-Dintrospection=disabled</option>
+                        <option>-Dbuild-demos=false</option>
+                        <option>-Dbuild-examples=false</option>
+                        <option>-Dbuild-tests=false</option>
+                        <option>-Dbuild-testsuite=false</option>
+                </configure-options>
+                <architectures>
+                        <arch>aarch64</arch>
+                        <arch>x86_64</arch>
+                </architectures>
+        </build>
+</app>

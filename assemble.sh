@@ -2,6 +2,7 @@
 # 组装 VCL demo 的 APK：同步 LO 运行时配置到 assets、生成符号桩、重链接、打 APK
 # 用法: ARCH=arm64-v8a|x86_64 bash assemble.sh
 set -e
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ARCH=${ARCH:-arm64-v8a}
 case "$ARCH" in
     arm64-v8a) CORE=${CORE:-/home/huang/core} ;;
@@ -9,11 +10,13 @@ case "$ARCH" in
     *) echo "unsupported ARCH=$ARCH"; exit 1 ;;
 esac
 export ARCH CORE
+export G=${G:-/home/huang/gtk/.pixiewood/root}
+export NDK=${NDK:-/home/huang/android-ndk-r28c}
 export LO_PROG=$CORE/instdir/program
-PROJ=/home/huang/vclspike/android
+PROJ=$ROOT/android
 ASSETS=$PROJ/app/src/main/assets
 JNI=$PROJ/app/src/main/jniLibs/$ARCH
-cd /home/huang/vclspike
+cd "$ROOT"
 
 echo "=== assemble $ARCH (core: $CORE) ==="
 mkdir -p "$ASSETS/share/registry/res" "$JNI"
@@ -33,7 +36,7 @@ cp "$CORE/workdir/XcdTarget/registry_en-US.xcd" "$ASSETS/share/registry/res/regi
 # UNO 运行时数据：types.rdb 必须同时含 udkapi 与 offapi 的实体，
 # 只合并 rdb 会让 offapi 类型在运行期解析不到（依赖的 udkapi 类型缺失），
 # 这里把两棵 idl 树用符号链接拼起来再一次性生成。
-TYPES=/home/huang/vclspike/types.rdb
+TYPES=$ROOT/types.rdb
 if [ ! -f "$TYPES" ] || [ "$CORE/udkapi/com" -nt "$TYPES" ] || [ "$CORE/offapi/com" -nt "$TYPES" ]; then
     ROOT=/tmp/vclspike-unoall
     rm -rf "$ROOT"
@@ -44,11 +47,11 @@ if [ ! -f "$TYPES" ] || [ "$CORE/udkapi/com" -nt "$TYPES" ] || [ "$CORE/offapi/c
 fi
 cp "$TYPES" "$ASSETS/share/registry/types.rdb"
 # services.rdb = ure 基础服务 + 已链接进来的各模块组件
-python3 /home/huang/vclspike/merge_rdb.py \
+python3 "$ROOT/merge_rdb.py" \
     "$CORE/workdir/Rdb/ure/services.rdb" "$ASSETS/share/registry/services.rdb" \
     $(find "$CORE/workdir/ComponentTarget" -name '*.component' | sort)
 # 依据 rdb 生成静态组件表（component_maps.cxx）
-python3 /home/huang/vclspike/gen_maps.py "$ASSETS/share/registry/services.rdb"
+VCLSPIKE_DIR="$ROOT" python3 "$ROOT/gen_maps.py" "$ASSETS/share/registry/services.rdb"
 ls -l "$ASSETS/share/registry"
 
 # 先不带桩链接一次，找出设备上无法解析的符号，再生成桩重链接
@@ -58,5 +61,5 @@ bash find_missing_syms.sh | head -1
 bash gen_stubs.sh
 bash link.sh
 cp "build-$ARCH/libvclspike.so" "$JNI/"
-VCLSPIKE_ABI=$ARCH bash build_apk.sh > /home/huang/vclspike-gradle-$ARCH.log 2>&1
-tail -2 /home/huang/vclspike-gradle-$ARCH.log
+VCLSPIKE_ABI=$ARCH GTK_ANDROID_ROOT=$G bash build_apk.sh > "$ROOT/gradle-$ARCH.log" 2>&1
+tail -2 "$ROOT/gradle-$ARCH.log"

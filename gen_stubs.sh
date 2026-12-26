@@ -4,8 +4,9 @@
 # 用法: ARCH=arm64-v8a|x86_64 bash gen_stubs.sh
 set -e
 ARCH=${ARCH:-arm64-v8a}
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 MISSING=/tmp/missing-$ARCH.txt
-OUT=/home/huang/vclspike/stubs-$ARCH.c
+OUT=$ROOT/stubs-$ARCH.c
 {
     echo '/* 自动生成：无法解析符号的空实现，避免 Android 链接器 dlopen 失败 */'
     echo '#ifdef __cplusplus'

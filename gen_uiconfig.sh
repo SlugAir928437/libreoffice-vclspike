@@ -3,8 +3,9 @@
 #   <mod>/uiconfig/{ui,menubar,toolbar,statusbar,popupmenu}/...  ->  soffice.cfg/<cfg>/...
 #   <mod>/uiconfig/<child>/...                                   ->  soffice.cfg/modules/<child>/...
 set -e
-CORE=/home/huang/core
-OUT=/home/huang/vclspike/android/app/src/main/assets/share/config/soffice.cfg
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+CORE=${CORE:-/home/huang/core}
+OUT=$ROOT/android/app/src/main/assets/share/config/soffice.cfg
 rm -rf "$OUT"
 mkdir -p "$OUT"
 

@@ -263,7 +263,36 @@ pDesktop->Main()                    Desktop::Main → Application::Execute → S
 
 ---
 
-## 7. 已知问题 / 下一步
+## 7. CI（GitHub Actions）
+
+`.github/workflows/android-desktop-ui.yml`（在 LO 的 fork 仓库里）手动触发，单 ABI 跑一次，
+流程就是本 README 的 2→4 步：
+
+1. checkout LO fork + `libreoffice-vclspike`（宿主工程）；
+2. clone GTK 源码（`SlugAir928437/gtk4android`，pin `GTK4_COMMIT`）与
+   `sp1ritCS/gtk-android-builder`（pin `BUILDER_COMMIT`）；
+3. `ci/build-gtk4.sh`：pixiewood prepare → ninja → meson install → 修 `.pc` 前缀；
+4. `ci/build-lo-libs.sh`：写 `autogen.input`（`--enable-gtk4`）→ `autogen.sh` →
+   `make cross-toolset` → 逐个 `make Library_*`；
+5. `assemble.sh`（`ARCH`/`CORE`/`G`/`NDK` 由 workflow 注入）→ 上传 APK artifact。
+
+两个脚本都用环境变量取路径，本地也能直接跑：
+
+```bash
+GTK_SRC=~/gtk BUILDER=~/gtk-android-builder ARCH=aarch64 ABI=arm64-v8a \
+ANDROID_HOME=~/Android/sdk ANDROID_NDK_HOME=~/android-ndk-r28c \
+  bash ci/build-gtk4.sh
+
+CORE=~/core G=~/gtk/.pixiewood/root ABI=x86_64 HOST=x86_64-linux-android \
+ANDROID_HOME=~/Android/sdk ANDROID_NDK_HOME=~/android-ndk-r28c JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
+  bash ci/build-lo-libs.sh
+```
+
+注意：`assemble.sh`/`link.sh`/`find_missing_syms.sh`/`gen_stubs.sh`/`gen_maps.py`/
+`gen_uiconfig.sh`/`build_apk.sh` 都已改成「脚本自身目录 + `CORE`/`G`/`NDK` 环境变量」，
+不再写死 `/home/huang/...`，CI 与本地共用同一套脚本。
+
+## 8. 已知问题 / 下一步
 
 1. **x86_64 LO 还没配好**：`core-x64` 的 configure 上次因误删 `config_host.mk.in` 失败，
    文件已恢复，重跑 `bash /home/huang/vclspike/x64_configure.sh` 即可继续。

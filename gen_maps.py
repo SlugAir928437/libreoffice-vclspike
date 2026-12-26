@@ -12,8 +12,9 @@ import xml.etree.ElementTree as ET
 
 NS = '{http://openoffice.org/2010/uno-components}'
 PROG = os.environ.get('LO_PROG', '/home/huang/core/instdir/program')
-NM = '/home/huang/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm'
-OUT = '/home/huang/vclspike/component_maps.cxx'
+NDK = os.environ.get('NDK', '/home/huang/android-ndk-r28c')
+NM = os.path.join(NDK, 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm')
+OUT = os.path.join(os.environ.get('VCLSPIKE_DIR', '/home/huang/vclspike'), 'component_maps.cxx')
 
 sym_to_lib = {}
 lib_syms = {}

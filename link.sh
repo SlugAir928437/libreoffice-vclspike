@@ -2,6 +2,7 @@
 # Link the VCL demo shared library for Android against LO static libs + pixiewood GTK4.
 # 用法: ARCH=arm64-v8a|x86_64 CORE=/home/huang/core bash link.sh
 set -o pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ARCH=${ARCH:-arm64-v8a}
 case "$ARCH" in
     arm64-v8a) TRIPLE=aarch64-linux-android30 ;;
@@ -12,10 +13,10 @@ CORE=${CORE:-/home/huang/core}
 G=${G:-/home/huang/gtk/.pixiewood/root}
 NDK=${NDK:-/home/huang/android-ndk-r28c}
 CXX=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++
-OUTDIR=/home/huang/vclspike/build-$ARCH
+OUTDIR=$ROOT/build-$ARCH
 OUT=$OUTDIR/libvclspike.so
 mkdir -p "$OUTDIR"
-cd /home/huang/vclspike || exit 1
+cd "$ROOT" || exit 1
 
 export PKG_CONFIG_PATH=$G/lib/$ARCH/pkgconfig
 export PKG_CONFIG_LIBDIR=$G/lib/$ARCH/pkgconfig
