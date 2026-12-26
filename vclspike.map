@@ -1,0 +1,7 @@
+vclspike {
+    global:
+        main;
+        _ZTI*; _ZTS*;
+    local:
+        *;
+};

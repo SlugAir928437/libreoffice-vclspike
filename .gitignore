@@ -1,0 +1,24 @@
+# 构建 / 运行时生成物（由 assemble.sh、link.sh、pixiewood 生成，不入库）
+build-*/
+libvclspike.so
+*.so
+*.o
+*.a
+*.rdb
+component_maps.cxx
+stubs-*.c
+*.log
+
+# Gradle / Android 构建目录
+android/.gradle/
+android/build/
+android/local.properties
+android/app/build/
+
+# jniLibs 是 pixiewood 拷贝的 GTK 运行时 + 链接出来的 libvclspike.so（~200MB）
+android/app/src/main/jniLibs/
+
+# assets 里由 assemble.sh 生成的 LO 配置与注册表（~39MB）
+android/app/src/main/assets/share/config/
+android/app/src/main/assets/share/config.list
+android/app/src/main/assets/share/registry/

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- GTK 的 android 后端在 present 时会调用 ActivityManager.moveTaskToFront()。 -->
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
+
+    <application
+        android:name="org.gtk.android.RuntimeApplication"
+        android:label="VCL GTK4">
+
+        <!-- GTK runtime dlopen()s lib<name>.so and calls its main(). -->
+        <meta-data android:name="gtk.android.lib_name" android:value="vclspike" />
+
+        <activity
+            android:name="org.gtk.android.ToplevelActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|density|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
