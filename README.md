@@ -10,6 +10,26 @@
 
 ---
 
+## 0. 一键构建（推荐）
+
+日常只需要一条命令。脚本是增量的：GTK 产物已存在就跳过，`config_host.mk` 的 host 匹配就跳过
+`autogen.sh`，`make` 只编变更部分，只有 assemble（生成 assets、链接、Gradle 打包）每次都跑。
+
+```bash
+bash /home/huang/vclspike/build_all.sh              # arm64-v8a
+bash /home/huang/vclspike/build_all.sh x86_64       # x86_64（默认用 ~/core-x64 源码树）
+bash /home/huang/vclspike/build_all.sh --dry-run    # 只打印将要执行的步骤
+bash /home/huang/vclspike/build_all.sh --force-gtk      # 强制重编 GTK4
+bash /home/huang/vclspike/build_all.sh --force-configure # 强制重跑 configure
+```
+
+执行顺序：`GTK4（ci/build-gtk4.sh） → LO 静态库（ci/build-lo-libs.sh） → assemble.sh`。
+产物：`android/app/build/outputs/apk/debug/app-debug-<abi>.apk`。
+可覆盖的环境变量：`CORE`、`GTK_SRC`、`BUILDER`、`G`、`ANDROID_HOME`、`ANDROID_NDK_HOME`、
+`JAVA_HOME`、`API_LEVEL`、`JOBS`。
+
+---
+
 ## 1. 目录与依赖
 
 | 用途 | 路径 |

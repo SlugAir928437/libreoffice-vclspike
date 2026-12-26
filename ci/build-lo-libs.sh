@@ -21,8 +21,16 @@ export PKG_CONFIG_PATH=$G/lib/$ABI/pkgconfig
 export PKG_CONFIG_LIBDIR=$PKG_CONFIG_PATH
 cd "$CORE"
 
-{
-    cat <<EOF
+if [ -n "$SKIP_CONFIGURE" ]; then
+    # 不动 autogen.input：它的 mtime 比 config_host.mk 新时，make 会强制重跑 configure。
+    # 如果之前被改新了，这里把时间戳对齐回 config_host.mk。
+    echo "SKIP_CONFIGURE: 复用已有的 config_host.mk"
+    if [ -f autogen.input ] && [ autogen.input -nt config_host.mk ]; then
+        touch -r config_host.mk autogen.input
+    fi
+else
+    {
+        cat <<EOF
 --with-distro=LibreOfficeAndroid
 --host=$HOST
 --with-android-sdk=$ANDROID_HOME
@@ -32,11 +40,11 @@ cd "$CORE"
 --enable-gtk4
 --with-build-platform-configure-options=--without-system-libxml
 EOF
-    [ -n "$ENABLE_CCACHE" ] && echo "--enable-ccache"
-} > autogen.input
-cat autogen.input
-
-./autogen.sh
+        [ -n "$ENABLE_CCACHE" ] && echo "--enable-ccache"
+    } > autogen.input
+    cat autogen.input
+    ./autogen.sh
+fi
 
 # 桌面 UI 需要的库：VCL/GTK4 插件、sfx/fwk 框架、UCB 文件 provider、静态组件表依赖
 TARGETS="
