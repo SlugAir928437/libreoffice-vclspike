@@ -31,18 +31,18 @@ GTKCFLAGS=$(pkg-config --cflags gtk4)
 PATCHDIR=$OUTDIR/patched-libs
 python3 "$ROOT/promote_vis.py" "$PATCHDIR" $CORE/instdir/program/lib*.a
 
-MODULE_ARCHIVES="libswlo.a libswdlo.a libsw_writerfilterlo.a libmswordlo.a libsclo.a libscdlo.a libscfiltlo.a libscuilo.a libsdlo.a libsddlo.a libsduilo.a"
+MODULE_ARCHIVES="libswlo.a libswdlo.a libsw_writerfilterlo.a libmswordlo.a libsclo.a libscdlo.a libscfiltlo.a libscuilo.a libsdlo.a libsddlo.a libsduilo.a libslideshowlo.a"
 LOARCH=""
 for a in $PATCHDIR/lib*.a; do
     [ -e "$a" ] || continue
     case "$(basename "$a")" in
-        libswlo.a|libswdlo.a|libsw_writerfilterlo.a|libmswordlo.a|libsclo.a|libscdlo.a|libscfiltlo.a|libscuilo.a|libsdlo.a|libsddlo.a|libsduilo.a) continue ;;
+        libswlo.a|libswdlo.a|libsw_writerfilterlo.a|libmswordlo.a|libsclo.a|libscdlo.a|libscfiltlo.a|libscuilo.a|libsdlo.a|libsddlo.a|libsduilo.a|libslideshowlo.a) continue ;;
     esac
     LOARCH="$LOARCH $a"
 done
-LIBARCH=$(ls $CORE/workdir/LinkTarget/Library/*.a 2>/dev/null)
+LIBARCH=$(ls $CORE/workdir/LinkTarget/Library/*.a 2>/dev/null | grep -v -E '/libslideshowlo\.a$')
 EXTARCH=$(find $CORE/workdir/UnpackedTarball -name '*.a' 2>/dev/null | grep -v -E '/(host|build-side)/' | grep -v -E '/fontconfig/|/freetype/' )
-STATICARCH=$(ls $CORE/workdir/LinkTarget/StaticLibrary/*.a 2>/dev/null | grep -v -E '/lib(swlo|swdlo|sw_writerfilterlo|mswordlo|sclo|scdlo|scfiltlo|scuilo|sdlo|sddlo|sduilo)\.a$')
+STATICARCH=$(ls $CORE/workdir/LinkTarget/StaticLibrary/*.a 2>/dev/null | grep -v -E '/lib(swlo|swdlo|sw_writerfilterlo|mswordlo|sclo|scdlo|scfiltlo|scuilo|sdlo|sddlo|sduilo|slideshowlo)\.a$')
 
 # 外部静态库（md4c/expat/boost/...）同样以 hidden 可见性编译；统一提升为 default 后再参与核心链接
 STATIC_PATCHDIR=$OUTDIR/patched-static

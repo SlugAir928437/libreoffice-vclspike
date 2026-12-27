@@ -34,6 +34,7 @@ DYNAMIC_MODULES = {
     'libsdlo.a': 'libsdlo.so',
     'libsddlo.a': 'libsdlo.so',
     'libsduilo.a': 'libsdlo.so',
+    'libslideshowlo.a': 'libsdlo.so',
 }
 
 sym_to_lib = {}

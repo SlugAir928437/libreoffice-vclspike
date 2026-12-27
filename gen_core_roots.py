@@ -29,7 +29,7 @@ UNRESOLVED_OUT = os.path.join(OUTDIR, 'unresolved-core-roots.txt')
 MODULE_ARCHIVES = {
     'libswlo.a', 'libswdlo.a', 'libsw_writerfilterlo.a', 'libmswordlo.a',
     'libsclo.a', 'libscdlo.a', 'libscfiltlo.a', 'libscuilo.a',
-    'libsdlo.a', 'libsddlo.a', 'libsduilo.a',
+    'libsdlo.a', 'libsddlo.a', 'libsduilo.a', 'libslideshowlo.a',
 }
 
 missing = set(x.strip() for x in open(MISSING) if x.strip())

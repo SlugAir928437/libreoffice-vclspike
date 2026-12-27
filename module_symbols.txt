@@ -41,6 +41,7 @@ libsdlo.so sd_DrawingDocument_get_implementation
 libsdlo.so sd_PresentationDocument_get_implementation
 libsdlo.so sd_PresenterProtocolHandler_get_implementation
 libsdlo.so sd_PresenterScreenJob_get_implementation
+libsdlo.so slideshow_SlideShowImpl_get_implementation
 libswlo.so SwXAutoTextContainer_get_implementation
 libswlo.so SwXMailMerge_get_implementation
 libswlo.so SwXModule_get_implementation

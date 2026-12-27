@@ -98,6 +98,9 @@ TARGETS="
     Library_for
     Library_forui
     Library_canvastools
+    Library_canvasfactory
+    Library_simplecanvas
+    Library_vclcanvas
     Library_cppcanvas
     Library_icg
     Library_xsec_xmlsec
@@ -109,6 +112,7 @@ TARGETS="
     Library_sd
     Library_sdd
     Library_sdui
+    Library_slideshow
 "
 
 make -j"$PARALLELISM" cross-toolset

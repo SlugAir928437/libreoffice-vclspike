@@ -2,7 +2,7 @@
 # 把 Writer/Calc/Impress 从 libvclspike.so 拆出来，各自链接成独立共享库：
 #   libswlo.so  <- libswlo.a libswdlo.a libsw_writerfilterlo.a libmswordlo.a
 #   libsclo.so  <- libsclo.a libscdlo.a libscfiltlo.a libscuilo.a
-#   libsdlo.so  <- libsdlo.a libsddlo.a libsduilo.a
+#   libsdlo.so  <- libsdlo.a libsddlo.a libsduilo.a libslideshowlo.a
 # 公共 LO 代码（VCL/sfx/fwk/svx/xmloff/oox/...）仍在 libvclspike.so 里，
 # 模块库通过 DT_NEEDED libvclspike.so 解析公共符号；组件由 cppuhelper dlopen。
 # 用法: ARCH=arm64-v8a CORE=/home/huang/core G=... bash link_modules.sh
@@ -33,7 +33,7 @@ fi
 # 公共 LO 归档则来自 core/instdir/program（未重编的库由 promote_vis.py 在 patched-libs 中提升可见性）。
 mkdir -p "$OUTDIR"
 
-MODULE_ARCHIVES_RE='libswlo\.a|libswdlo\.a|libsw_writerfilterlo\.a|libmswordlo\.a|libsclo\.a|libscdlo\.a|libscfiltlo\.a|libscuilo\.a|libsdlo\.a|libsddlo\.a|libsduilo\.a'
+MODULE_ARCHIVES_RE='libswlo\.a|libswdlo\.a|libsw_writerfilterlo\.a|libmswordlo\.a|libsclo\.a|libscdlo\.a|libscfiltlo\.a|libscuilo\.a|libsdlo\.a|libsddlo\.a|libsduilo\.a|libslideshowlo\.a'
 STATICARCH=$(ls $CORE/workdir/LinkTarget/StaticLibrary/*.a 2>/dev/null | grep -v -E "/($MODULE_ARCHIVES_RE)$")
 EXTARCH=$(find $CORE/workdir/UnpackedTarball -name '*.a' 2>/dev/null | grep -v -E '/(host|build-side)/' | grep -v -E '/fontconfig/|/freetype/' )
 
@@ -78,7 +78,7 @@ link_one libswlo.so \
 link_one libsclo.so \
     $PROG/libsclo.a $PROG/libscdlo.a $PROG/libscfiltlo.a $PROG/libscuilo.a
 link_one libsdlo.so \
-    $PROG/libsdlo.a $PROG/libsddlo.a $PROG/libsduilo.a
+    $PROG/libsdlo.a $PROG/libsddlo.a $PROG/libsduilo.a $PROG/libslideshowlo.a
 
 echo "=== module libs result ==="
 ls -la "$OUTDIR"/libswlo.so "$OUTDIR"/libsclo.so "$OUTDIR"/libsdlo.so 2>/dev/null || echo "SOME MODULE LIBS FAILED"
